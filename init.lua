@@ -219,6 +219,9 @@ do
   -- or just use <C-\><C-n> to exit terminal mode
   vim.keymap.set('t', '<Esc><Esc>', '<C-\\><C-n>', { desc = 'Exit terminal mode' })
 
+  -- Open a terminal in a horizontal split below the current window
+  vim.keymap.set('n', '<A-F12>', '<cmd>botright split | terminal<CR>', { desc = 'Open terminal' })
+
   -- TIP: Disable arrow keys in normal mode
   -- vim.keymap.set('n', '<left>', '<cmd>echo "Use h to move!!"<CR>')
   -- vim.keymap.set('n', '<right>', '<cmd>echo "Use l to move!!"<CR>')
@@ -233,6 +236,8 @@ do
   vim.keymap.set('n', '<C-l>', '<C-w><C-l>', { desc = 'Move focus to the right window' })
   vim.keymap.set('n', '<C-j>', '<C-w><C-j>', { desc = 'Move focus to the lower window' })
   vim.keymap.set('n', '<C-k>', '<C-w><C-k>', { desc = 'Move focus to the upper window' })
+  vim.keymap.set('n', '<C-[>', '<cmd>bprevious<cr>', { desc = 'Previous buffer' })
+  vim.keymap.set('n', '<C-]>', '<cmd>bnext<cr>', { desc = 'Next buffer' })
 
   -- NOTE: Some terminals have colliding keymaps or are not able to send distinct keycodes
   -- vim.keymap.set("n", "<C-S-h>", "<C-w>H", { desc = "Move window to the left" })
@@ -373,6 +378,7 @@ do
       { '<leader>t', group = '[T]oggle' },
       { '<leader>h', group = 'Git [H]unk', mode = { 'n', 'v' } }, -- Enable gitsigns recommended keymaps first
       { 'gr', group = 'LSP Actions', mode = { 'n' } },
+      { '<leader>m', group = '[M]etals' },
     },
   }
 
@@ -648,6 +654,11 @@ do
       --  For example, in C this would take you to the header.
       map('grD', vim.lsp.buf.declaration, '[G]oto [D]eclaration')
 
+      map('<D-b>', vim.lsp.buf.definition, 'Goto Definition')
+      map('<D-B>', vim.lsp.buf.references, 'Find References')
+      map('<D-r>', vim.lsp.buf.references, 'Find References')
+      map('<D-i>', vim.lsp.buf.implementation, 'Goto Implementation')
+
       -- The following two autocommands are used to highlight references of the
       -- word under your cursor when your cursor rests there for a little while.
       --    See `:help CursorHold` for information about when this is executed
@@ -693,9 +704,19 @@ do
   ---@type table<string, vim.lsp.Config>
   local servers = {
     -- clangd = {},
-    -- gopls = {},
-    -- pyright = {},
-    -- rust_analyzer = {},
+    gopls = {
+      settings = {
+        gopls = {
+          analyses = {
+            unusedparams = true,
+          },
+          staticcheck = true,
+          gofumpt = true,
+        },
+      },
+    },
+    pyright = {},
+    rust_analyzer = {},
     --
     -- Some languages (like typescript) have entire language plugins that can be useful:
     --    https://github.com/pmizio/typescript-tools.nvim
@@ -745,6 +766,7 @@ do
     gh 'mason-org/mason.nvim',
     gh 'mason-org/mason-lspconfig.nvim',
     gh 'WhoIsSethDaniel/mason-tool-installer.nvim',
+    gh 'scalameta/nvim-metals',
   }
 
   -- Automatically install LSPs and related tools to stdpath for Neovim
@@ -768,6 +790,39 @@ do
     vim.lsp.config(name, server)
     vim.lsp.enable(name)
   end
+
+  -- nvim-metals uses its own attach pattern, not vim.lsp.enable
+  -- Config is built lazily on first scala/sbt buffer to avoid load-order issues with blink.cmp
+  -- Metals binary must be installed separately: run :MetalsInstall inside Neovim after first launch
+  local metals_config
+  vim.api.nvim_create_autocmd('FileType', {
+    pattern = { 'scala', 'sbt' },
+    group = vim.api.nvim_create_augroup('nvim-metals', { clear = true }),
+    callback = function()
+      local metals = require 'metals'
+      if not metals_config then
+        -- Build into a local so metals_config stays nil on error; next FileType event can retry.
+        local cfg = metals.bare_config()
+        cfg.settings = { metals = { testUserInterface = 'Test Explorer' } }
+        cfg.capabilities = require('blink.cmp').get_lsp_capabilities()
+        cfg.on_attach = function(_, bufnr)
+          local map = function(keys, func, desc) vim.keymap.set('n', keys, func, { buffer = bufnr, desc = 'Metals: ' .. desc }) end
+          map('<leader>mc', metals.commands, '[C]ommands')
+          map('<leader>mh', metals.hover_worksheet, '[H]over worksheet')
+          map('<leader>mi', metals.organize_imports, 'Organize [I]mports')
+          map('<leader>mb', metals.import_build, '[B]uild import')
+          map('<leader>mB', metals.restart_build_server, '[B]uild restart')
+          map('<leader>md', metals.run_doctor, '[D]octor')
+          map('<leader>mt', metals.select_test_suite, '[T]est suite')
+          map('<leader>mT', metals.select_test_case, '[T]est case')
+          map('<leader>ml', function() require('dap').continue() end, 'Run [L]aunch config')
+          metals.setup_dap()
+        end
+        metals_config = cfg
+      end
+      metals.initialize_or_attach(metals_config)
+    end,
+  })
 end
 
 -- ============================================================
@@ -966,7 +1021,11 @@ do
   --  Here are some example plugins that I've included in the Kickstart repository.
   --  Uncomment any of the lines below to enable them (you will need to restart nvim).
   --
-  -- require 'kickstart.plugins.debug'
+  require 'kickstart.plugins.debug'
+  -- vim.json.decode supports skip_comments but not trailing commas; patch once so JSONC launch.json works.
+  local vscode = require 'dap.ext.vscode'
+  local orig_decode = vscode.json_decode
+  vscode.json_decode = function(s, opts) return orig_decode(s:gsub(',(%s*[%]}])', '%1'), opts) end
   -- require 'kickstart.plugins.indent_line'
   -- require 'kickstart.plugins.lint'
   -- require 'kickstart.plugins.autopairs'
@@ -976,7 +1035,7 @@ do
   -- NOTE: You can add your own plugins, configuration, etc from `lua/custom/plugins/*.lua`
   --
   --  Uncomment the following line and add your plugins to `lua/custom/plugins/*.lua` to get going.
-  -- require 'custom.plugins'
+  require 'custom.plugins'
 end
 
 -- The line beneath this is called `modeline`. See `:help modeline`
